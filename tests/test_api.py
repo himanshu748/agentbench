@@ -23,7 +23,8 @@ def test_meta_and_health(client):
 
 def test_builtin_suites_load(client):
     suites = client.get("/api/suites").json()
-    assert len(suites) == 7
+    assert len(suites) == 8
+    assert any(s["suite_id"] == "rag-assistant" and s["num_tests"] == 8 for s in suites)
     assert all(s["num_tests"] > 0 for s in suites)
 
 
