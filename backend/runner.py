@@ -51,6 +51,22 @@ def _recommend(results: list, models: list) -> dict:
     return {"per_model": stats, "recommended": best["model"], "reason": best_reason}
 
 
+async def prompt_suggestion(system_prompt: str, results: list) -> dict:
+    failures = [r for r in results if not r["pass"] and r["status"] != "error"]
+    if not failures:
+        return {"suggested_prompt": None}
+    examples = [{"input": r["input"], "category": r["category"], "reason": r["reason"]}
+                for r in failures[:8]]
+    try:
+        prompt = await judge.suggest_fix(system_prompt, examples)
+    except Exception:
+        # Provider exceptions may include request or credential details.
+        prompt = None
+    if prompt is None:
+        return {"suggested_prompt": None, "suggestion_warning": "Prompt suggestion unavailable."}
+    return {"suggested_prompt": prompt}
+
+
 async def execute_run(run_id: str, suite: dict, models: list):
     run = RUNS[run_id]
     try:
@@ -61,13 +77,7 @@ async def execute_run(run_id: str, suite: dict, models: list):
         run["results"] = list(results)
         run["summary"] = _recommend(run["results"], models)
 
-        # P1: suggested prompt fix for failing cases (one call, strongest model)
-        failures = [r for r in run["results"] if not r["pass"] and r["status"] != "error"]
-        if failures:
-            run["suggested_prompt"] = await judge.suggest_fix(
-                suite["system_prompt"],
-                [{"input": f["input"], "category": f["category"], "reason": f["reason"]}
-                 for f in failures[:8]])
+        run.update(await prompt_suggestion(suite["system_prompt"], run["results"]))
         run["status"] = "done"
     except Exception as e:
         run["status"] = "error"

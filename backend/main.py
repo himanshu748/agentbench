@@ -216,13 +216,7 @@ async def stream_run(suite_id: str, models: str, request: Request):
             if await request.is_disconnected():
                 return
             summary = runner._recommend(results, model_list)
-            fix = None
-            failures = [r for r in results if not r["pass"] and r["status"] != "error"]
-            if failures:
-                fix = await until_disconnect(judge.suggest_fix(
-                    suite["system_prompt"],
-                    [{"input": f["input"], "category": f["category"], "reason": f["reason"]}
-                     for f in failures[:8]]))
+            suggestion = await until_disconnect(runner.prompt_suggestion(suite["system_prompt"], results))
             if disconnected.done():
                 await disconnected
                 return
@@ -230,7 +224,7 @@ async def stream_run(suite_id: str, models: str, request: Request):
                 return
             done = {"run_id": uuid.uuid4().hex[:12], "status": "done",
                     "suite_name": suite.get("name"), "models": model_list,
-                    "results": results, "summary": summary, "suggested_prompt": fix,
+                    "results": results, "summary": summary, **suggestion,
                     "mock": llm_client.MOCK}
             await storage.save_run(done)
             runner.RUNS[done["run_id"]] = done

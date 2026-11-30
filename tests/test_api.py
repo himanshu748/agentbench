@@ -76,6 +76,25 @@ def test_stream_emits_start_cells_done(client):
     assert len(done["results"]) == n
 
 
+def test_stream_finishes_when_prompt_suggestion_raises(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(main.judge, "judge", AsyncMock(return_value={
+        "pass": False, "reason": "wrong answer", "confidence": 1.0,
+    }))
+    monkeypatch.setattr(main.judge, "suggest_fix", AsyncMock(side_effect=RuntimeError("private detail")))
+    response = client.get("/api/runs/stream", params={
+        "suite_id": "coding-assistant", "models": "openai/gpt-4o-mini",
+    })
+    event, data = response.text.strip().split("\n\n")[-1].split("\n", 1)
+    assert event == "event: done"
+    done = json.loads(data.removeprefix("data: "))
+    assert done["status"] == "done"
+    assert done["summary"]["per_model"][0]["total"] == len(done["results"]) > 0
+    assert done["suggestion_warning"]
+    assert "private detail" not in response.text
+
+
 def test_fix_rerun_validates_models(client):
     r = client.post("/api/fix-rerun", json={"suite_id": "customer-support",
                                             "models": ["not/a-model"], "fixed_prompt": "x"})
