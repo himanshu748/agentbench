@@ -1,6 +1,37 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 from backend import judge, llm_client, runner
+
+
+def test_completed_run_keeps_results_when_suggestion_fails(monkeypatch):
+    cell = {"input": "q", "category": "example", "model": "m", "reason": "incorrect",
+            "pass": False, "status": "done", "cost_usd": 0.01, "latency_ms": 1}
+    suite = {"system_prompt": "prompt", "tests": [{"input": "q", "category": "example"}]}
+    monkeypatch.setattr(runner, "_run_one", AsyncMock(return_value=cell))
+    suggest = AsyncMock(return_value="revised prompt")
+    monkeypatch.setattr(judge, "suggest_fix", suggest)
+
+    success = asyncio.run(runner.run_sync(suite, ["m"]))
+    assert success["suggested_prompt"] == "revised prompt"
+    suggest.side_effect = RuntimeError("private provider details")
+    run = asyncio.run(runner.run_sync(suite, ["m"]))
+    assert run["status"] == "done"
+    assert run["results"] == [cell]
+    assert run["summary"] == success["summary"]
+    assert run["suggested_prompt"] is None
+    assert run["suggestion_warning"]
+    assert "private provider details" not in str(run)
+
+
+def test_run_reports_cell_errors_before_suggesting(monkeypatch):
+    monkeypatch.setattr(runner, "_run_one", AsyncMock(side_effect=RuntimeError("cell failed")))
+    suggest = AsyncMock()
+    monkeypatch.setattr(judge, "suggest_fix", suggest)
+    run = asyncio.run(runner.run_sync({"system_prompt": "p", "tests": [{}]}, ["m"]))
+    assert run["status"] == "error"
+    assert run["error"] == "cell failed"
+    suggest.assert_not_awaited()
 
 
 def test_parse_verdict_variants():
