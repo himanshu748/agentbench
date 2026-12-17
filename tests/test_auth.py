@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -103,6 +105,8 @@ def test_cookie_value_is_url_decoded_like_the_console_sets_it():
     def meta():
         return {"ok": True}
 
-    c = TestClient(TokenAuth(app, token="p@ss word/1"))
-    assert c.get("/api/meta", headers={"Cookie": "ab_token=p%40ss%20word%2F1"}).status_code == 200
-    assert c.get("/api/meta", headers={"Cookie": "ab_token=p%40ss"}).status_code == 401
+    token = "example token/with spaces"  # placeholder with characters that need URL-encoding
+    c = TestClient(TokenAuth(app, token=token))
+    encoded = quote(token, safe="")
+    assert c.get("/api/meta", headers={"Cookie": f"ab_token={encoded}"}).status_code == 200
+    assert c.get("/api/meta", headers={"Cookie": f"ab_token={encoded[:-3]}"}).status_code == 401
