@@ -35,6 +35,19 @@ docker build -t agentbench .
 docker run -p 8000:8000 -e OPENROUTER_API_KEY=sk-or-... -v agentbench-data:/data agentbench
 ```
 
+## Run it on Modal
+
+[Modal](https://modal.com) credits go a long way here, and each piece is optional. Full guide: [docs/modal.md](docs/modal.md).
+
+```bash
+pip install modal && modal setup
+modal secret create agentbench OPENROUTER_API_KEY=sk-or-... AGENTBENCH_API_TOKEN=$(openssl rand -hex 24)
+modal deploy deploy/modal/app.py            # serverless console + API, scales to zero
+```
+
+- **Open models on a GPU.** `modal deploy deploy/modal/vllm_server.py` serves an open-weights model (default `Qwen/Qwen2.5-7B-Instruct`) with vLLM. Register it with `AGENTBENCH_ENDPOINTS` and benchmark it as `modal:Qwen/Qwen2.5-7B-Instruct` next to OpenRouter models, paid for with Modal credits instead of per-token fees. It can also be the judge, so a run can work without an OpenRouter key.
+- **Scheduled drift checks.** Set `AGENTBENCH_SCHEDULE_MODELS` when you deploy and Modal re-runs your suites daily, flags any model that now passes fewer tests than last time, and posts to a Slack or Discord webhook with a link to the report. The same checker runs anywhere with `python -m backend.scheduled`.
+
 ## Features
 
 - **Live streaming runs**: cells fill in one by one over SSE as each model responds and is judged.
@@ -117,8 +130,14 @@ All settings are environment variables. You can also put them in `.env`; see [.e
 | `AGENTBENCH_MAX_CELLS` | `40` | Max tests × models per run |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Any gateway with the same API shape |
 | `AGENTBENCH_URL` | `http://localhost:8000` | Server the CLI talks to (without `--local`) |
+| `AGENTBENCH_API_TOKEN` | _(unset = open)_ | Require `Authorization: Bearer <token>` on `/api/*`; the console asks once |
+| `AGENTBENCH_TOKEN` | | Token the CLI sends to a protected server |
+| `AGENTBENCH_ENDPOINTS` | | JSON map of extra OpenAI-compatible servers (vLLM on Modal, Ollama, ...); see [docs/modal.md](docs/modal.md) |
+| `AGENTBENCH_REPORTS_DIR` | | Store reports as one JSON file each in this directory instead of SQLite |
 
-The server has no built-in auth. If you share an instance, put it behind your own auth and set the rate limit (see [SECURITY.md](SECURITY.md)).
+Scheduled drift checks add `AGENTBENCH_SCHEDULE_MODELS`, `AGENTBENCH_SCHEDULE_SUITES`, `AGENTBENCH_MIN_PASS_RATE`, `AGENTBENCH_ALERT_WEBHOOK` and `AGENTBENCH_PUBLIC_URL`; see below.
+
+Set `AGENTBENCH_API_TOKEN` on any server reachable from the internet, since it spends your model key. Without it the server has no auth; put it behind your own proxy and set the rate limit (see [SECURITY.md](SECURITY.md)). Shared `/r/<id>` report links stay public.
 
 ## How it works
 

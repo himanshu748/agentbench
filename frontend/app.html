@@ -238,7 +238,7 @@ dialog pre{white-space:pre-wrap;font:12px var(--mono);background:var(--raised);p
       </details>
     </div>
     <div class="panel" style="margin-top:20px">
-      <h2><span class="num">2</span>Models via OpenRouter</h2>
+      <h2><span class="num">2</span>Models</h2>
       <div id="models"></div>
       <div class="count" id="selcount">Pick up to 4 models. <i>auto</i> is OpenRouter's auto router.</div>
       <button class="run" id="runbtn" onclick="startRun()" disabled>Run benchmark<span class="arr">&#8594;</span></button>
@@ -265,7 +265,11 @@ dialog pre{white-space:pre-wrap;font:12px var(--mono);background:var(--raised);p
 <script>
 let suites=[],selSuite=null,selModels=new Set(),lastRun=null,fixedRun=null,timerIv=null;
 const $=id=>document.getElementById(id);
-async function api(path,opts){const r=await fetch('/api'+path,opts);
+async function api(path,opts){let r=await fetch('/api'+path,opts);
+  if(r.status===401){ // server sets AGENTBENCH_API_TOKEN: ask once, keep it in a cookie (EventSource can't send headers)
+    const t=prompt('This AgentBench server needs an access token:');
+    if(t){document.cookie='ab_token='+encodeURIComponent(t)+'; Path=/; SameSite=Strict; Max-Age=2592000'+(location.protocol==='https:'?'; Secure':'');
+      r=await fetch('/api'+path,opts)}}
   if(!r.ok){let d;try{d=(await r.json()).detail}catch(e){d=r.status}throw new Error(d)}return r.json()}
 const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 
@@ -276,7 +280,9 @@ async function init(){
   // group model chips by provider
   const groups={};
   meta.models.forEach(m=>{
-    const p=m==='auto'?'openrouter':m.split('/')[0];
+    // custom endpoints are "<endpoint>:<model>"; OpenRouter ids are "<provider>/<model>"
+    const c=m.indexOf(':'),s=m.indexOf('/');
+    const p=m==='auto'?'openrouter':(c>0&&(s<0||c<s)?m.slice(0,c):m.split('/')[0]);
     (groups[p]=groups[p]||[]).push(m)});
   $('models').innerHTML=Object.entries(groups).map(([p,ms])=>
     `<div class="prov">${p}</div><div class="models">`+
