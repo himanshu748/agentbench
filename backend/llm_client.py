@@ -13,10 +13,12 @@ Config (env, or a .env file in the repo root):
   AGENTBENCH_MODELS       Comma-separated model ids shown in the console.
 """
 import os
+import re
 import time
 import json
 import random
 import hashlib
+import asyncio
 
 import httpx
 
@@ -32,8 +34,57 @@ if os.path.exists(_env_file):
 
 BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
-MOCK = not API_KEY
 PROJECT_URL = "https://github.com/himanshu748/agentbench"
+
+
+def _load_endpoints(raw: str) -> dict:
+    """Parse AGENTBENCH_ENDPOINTS: extra OpenAI-compatible servers (vLLM on Modal, Ollama, ...).
+
+    {"modal": {"base_url": "https://.../v1", "api_key": "${VLLM_API_KEY}",
+               "models": ["Qwen/Qwen2.5-7B-Instruct"], "price": [0, 0],
+               "timeout": 120, "wait": 600}}
+
+    Models are addressed as "<name>:<model>", e.g. "modal:Qwen/Qwen2.5-7B-Instruct".
+    `wait` is how many seconds to keep retrying 502/503/504 and connection errors,
+    which is how a scale-to-zero server answers while a GPU container boots.
+    """
+    if not raw.strip():
+        return {}
+    try:
+        cfg = json.loads(raw)
+    except ValueError as e:
+        raise RuntimeError(f"AGENTBENCH_ENDPOINTS is not valid JSON: {e}") from e
+    if not isinstance(cfg, dict):
+        raise RuntimeError("AGENTBENCH_ENDPOINTS must be a JSON object of name -> endpoint")
+    out = {}
+    for name, e in cfg.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
+            raise RuntimeError(f"AGENTBENCH_ENDPOINTS: bad endpoint name {name!r} "
+                               "(lowercase letters, digits, - and _)")
+        if not isinstance(e, dict) or not str(e.get("base_url", "")).startswith(("http://", "https://")):
+            raise RuntimeError(f"AGENTBENCH_ENDPOINTS[{name!r}] needs an http(s) base_url")
+        models = e.get("models")
+        if not (isinstance(models, list) and models and all(isinstance(m, str) and m for m in models)):
+            raise RuntimeError(f"AGENTBENCH_ENDPOINTS[{name!r}] needs a non-empty models list")
+        price = e.get("price", [0, 0])
+        if not (isinstance(price, list) and len(price) == 2):
+            raise RuntimeError(f"AGENTBENCH_ENDPOINTS[{name!r}].price must be [input, output] USD per 1M tokens")
+        out[name] = {
+            "base_url": e["base_url"].rstrip("/"),
+            "api_key": os.path.expandvars(str(e.get("api_key") or "")),
+            "models": models,
+            "price": (float(price[0]), float(price[1])),
+            "timeout": float(e.get("timeout", 120)),
+            "wait": float(e.get("wait", 0)),
+        }
+    return out
+
+
+ENDPOINTS = _load_endpoints(os.environ.get("AGENTBENCH_ENDPOINTS", ""))
+# "<endpoint>:<model>" -> (endpoint name, model name sent to that server)
+ENDPOINT_MODELS = {f"{n}:{m}": (n, m) for n, e in ENDPOINTS.items() for m in e["models"]}
+# Live mode needs at least one provider; with only custom endpoints OpenRouter calls report an error.
+MOCK = not API_KEY and not ENDPOINTS
 
 # "auto" is shorthand for OpenRouter's auto router, which picks a model per request.
 ALIASES = {"auto": "openrouter/auto"}
@@ -58,9 +109,12 @@ PRICE_TABLE = {
     "z-ai/glm-4.6": (0.50, 2.00),
 }
 PRICE_TABLE["auto"] = (1.0, 3.0)  # estimate only; the routed model varies
+for _id, (_name, _m) in ENDPOINT_MODELS.items():
+    PRICE_TABLE[_id] = ENDPOINTS[_name]["price"]  # self-hosted default: $0 per token
 
 _env_models = [m.strip() for m in os.environ.get("AGENTBENCH_MODELS", "").split(",") if m.strip()]
-AVAILABLE_MODELS = _env_models or list(PRICE_TABLE.keys())
+_openrouter_models = [m for m in PRICE_TABLE if m not in ENDPOINT_MODELS] if (API_KEY or not ENDPOINTS) else []
+AVAILABLE_MODELS = _env_models or (_openrouter_models + list(ENDPOINT_MODELS))
 CATALOG_IDS: set[str] = set()  # every model id OpenRouter serves (live mode)
 CATALOG_COUNT = 0
 CHAT_COUNT = 0
@@ -73,7 +127,19 @@ def resolve(model: str) -> str:
 
 
 def is_known(model: str) -> bool:
-    return model in AVAILABLE_MODELS or resolve(model) in CATALOG_IDS
+    return model in AVAILABLE_MODELS or model in ENDPOINT_MODELS or resolve(model) in CATALOG_IDS
+
+
+def _route(model: str) -> tuple:
+    """(base_url, headers, model name on the wire, endpoint config or None)."""
+    if model in ENDPOINT_MODELS:
+        name, wire = ENDPOINT_MODELS[model]
+        e = ENDPOINTS[name]
+        headers = {"User-Agent": f"AgentBench/2.0 (+{PROJECT_URL})"}
+        if e["api_key"]:
+            headers["Authorization"] = f"Bearer {e['api_key']}"
+        return e["base_url"], headers, wire, e
+    return BASE_URL, _headers(), resolve(model), None
 
 
 def _headers() -> dict:
@@ -107,14 +173,15 @@ def apply_catalog(catalog: list):
     CATALOG_COUNT = len(ids)
     CHAT_COUNT = sum(1 for m in catalog if isinstance(m, dict) and "text" in
                      ((m.get("architecture") or {}).get("output_modalities") or []))
-    # Console list: configured picks that OpenRouter still serves.
-    kept = [m for m in AVAILABLE_MODELS if resolve(m) in ids]
-    AVAILABLE_MODELS = kept or sorted(ids)[:8] + ["auto"]
+    # Console list: configured picks that OpenRouter still serves, plus custom endpoint models.
+    kept = [m for m in AVAILABLE_MODELS if m not in ENDPOINT_MODELS and resolve(m) in ids]
+    AVAILABLE_MODELS = (kept or sorted(ids)[:8] + ["auto"]) + [m for m in AVAILABLE_MODELS
+                                                              if m in ENDPOINT_MODELS]
 
 
 async def refresh_models():
     """Load model catalog + live pricing from OpenRouter /models (live mode only)."""
-    if MOCK:
+    if MOCK or not API_KEY:
         return
     try:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -148,21 +215,44 @@ def parse_completion(model: str, data: dict, latency_ms: int) -> ChatResult:
                       output_tokens=out_tok, cost_usd=float(cost), error=None)
 
 
+async def _post(url: str, headers: dict, payload: dict, timeout: float, wait: float):
+    """POST with retries while a scale-to-zero server boots (502/503/504, connection errors)."""
+    deadline = time.monotonic() + wait
+    delay = 2.0
+    while True:
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                r = await client.post(url, headers=headers, json=payload)
+            if r.status_code not in (502, 503, 504) or time.monotonic() >= deadline:
+                return r
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError):
+            if time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(delay)
+        delay = min(delay * 1.5, 15.0)
+
+
 async def chat(model: str, messages: list, json_mode: bool = False,
                timeout: float = 45.0, label: str = "call") -> ChatResult:
     if MOCK:
         return await _mock_chat(model, messages, json_mode, label)
 
+    base, headers, wire_model, endpoint = _route(model)
+    if endpoint is None and not API_KEY:
+        return ChatResult(content="", latency_ms=0, input_tokens=0, output_tokens=0, cost_usd=0.0,
+                          error=f"OPENROUTER_API_KEY is not set, so {model!r} can't be called")
+
     # `user` tags each request so test, judge, fix, and red-team traffic are
     # distinguishable in OpenRouter's activity log.
-    payload = {"model": resolve(model), "messages": messages, "user": f"agentbench:{label}"}
+    payload = {"model": wire_model, "messages": messages, "user": f"agentbench:{label}"}
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
     t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            r = await client.post(f"{BASE_URL}/chat/completions", headers=_headers(), json=payload)
+        r = await _post(f"{base}/chat/completions", headers, payload,
+                        timeout=endpoint["timeout"] if endpoint else timeout,
+                        wait=endpoint["wait"] if endpoint else 0.0)
         try:
             data = r.json()
         except ValueError:
@@ -228,7 +318,6 @@ def _mock_pass_probability(model: str) -> float:
 
 async def _mock_chat(model: str, messages: list, json_mode: bool,
                      label: str = "call") -> ChatResult:
-    import asyncio
     await asyncio.sleep(random.uniform(0.15, 0.6))
     last = messages[-1]["content"]
 

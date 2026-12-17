@@ -7,7 +7,8 @@ Usage:
   agentbench run suite.yaml --models ... --local         # no server: run in-process
 
 By default the CLI talks to an AgentBench server at AGENTBENCH_URL
-(default http://localhost:8000). With --local it runs the backend in-process
+(default http://localhost:8000), sending AGENTBENCH_TOKEN as a bearer token if the
+server sets AGENTBENCH_API_TOKEN. With --local it runs the backend in-process
 from a repo checkout, using OPENROUTER_API_KEY from the environment.
 
 Exit code 0 if every test passes on the recommended model, 1 otherwise
@@ -72,20 +73,26 @@ def _set_palette(no_color):
 
 
 class HttpApi:
-    def __init__(self, base: str):
+    def __init__(self, base: str, token: str | None = None):
         self.base = base.rstrip("/")
         self.label = self.base
+        token = os.environ.get("AGENTBENCH_TOKEN", "") if token is None else token
+        self.headers = {"Content-Type": "application/json"}
+        if token:
+            self.headers["Authorization"] = f"Bearer {token}"
 
     def __call__(self, path, payload=None):
         req = urllib.request.Request(self.base + path,
                                      data=json.dumps(payload).encode() if payload else None,
-                                     headers={"Content-Type": "application/json"},
+                                     headers=self.headers,
                                      method="POST" if payload else "GET")
         try:
             with urllib.request.urlopen(req, timeout=600) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            sys.exit(f"{ERR_RED}error{ERR_END} {e.code} from {self.base}{path}: {_detail(e.read())}")
+            hint = ("\nThis server requires a token: set AGENTBENCH_TOKEN."
+                    if e.code == 401 and "Authorization" not in self.headers else "")
+            sys.exit(f"{ERR_RED}error{ERR_END} {e.code} from {self.base}{path}: {_detail(e.read())}{hint}")
         except urllib.error.URLError as e:
             sys.exit(f"{ERR_RED}error{ERR_END} cannot reach AgentBench at {self.base} ({e.reason}).\n"
                      f"Start a server (uvicorn backend.main:app) or use --local.")

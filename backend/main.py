@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import llm_client, runner, judge, storage
+from .auth import TokenAuth
 
 # --- guards for instances exposed to people who don't own the API key ---
 MAX_CELLS_PER_RUN = int(os.environ.get("AGENTBENCH_MAX_CELLS", "40"))  # tests x models
@@ -45,6 +46,10 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="AgentBench", lifespan=_lifespan)
+
+API_TOKEN = os.environ.get("AGENTBENCH_API_TOKEN", "")
+if API_TOKEN:
+    app.add_middleware(TokenAuth, token=API_TOKEN)
 
 SUITES: dict[str, dict] = {}
 
