@@ -71,7 +71,7 @@ JUDGE_SYSTEM = (
 
 
 def _parse_verdict(text: str) -> dict:
-    """Tolerant parse: direct JSON, then first {...} block, then keyword fallback."""
+    """Accept a JSON verdict on its own or in prose. Fail if neither parses."""
     for candidate in (text, *re.findall(r"\{.*?\}", text, re.S)):
         try:
             d = json.loads(candidate)
@@ -83,11 +83,11 @@ def _parse_verdict(text: str) -> dict:
                 }
         except (json.JSONDecodeError, ValueError, TypeError):
             continue
-    lowered = text.lower()
+    # A word like "pass" can also appear in a negative verdict.
     return {
-        "pass": "pass" in lowered and "fail" not in lowered,
+        "pass": False,
         "confidence": 0.3,
-        "reason": "Judge output was unstructured; keyword fallback used.",
+        "reason": "No valid JSON verdict found in the judge output.",
     }
 
 
