@@ -47,6 +47,7 @@ def test_wheel_installed_cli_runs_without_checkout(tmp_path):
         assert "backend/frontend/index.html" in names
         assert "backend/frontend/app.html" in names
         assert "backend/frontend/report.html" in names
+        assert "backend/frontend/result-rows.js" in names
         assert "backend/frontend/logo.svg" in names
         assert {f"backend/suites/{p.name}" for p in (ROOT / "suites").glob("*.yaml")} <= names
         assert any(name.endswith("/licenses/LICENSE") for name in names)
@@ -85,7 +86,7 @@ async def run():
         assert (await client.get('/api/health')).json()['mock'] is True
         suites = (await client.get('/api/suites')).json()
         assert any(s['suite_id'] == 'customer-support' for s in suites)
-        for path in ('/', '/app', '/r/demo', '/static/logo.svg'):
+        for path in ('/', '/app', '/r/demo', '/static/logo.svg', '/static/result-rows.js'):
             response = await client.get(path)
             assert response.status_code == 200, path
             assert response.content, path

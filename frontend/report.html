@@ -63,6 +63,7 @@ th{color:var(--dim);font:600 10px var(--mono);text-transform:uppercase;letter-sp
   <a class="cta" href="/app">Run your own</a>
 </div></nav>
 <div class="wrap" id="main"><div class="empty">Loading report...</div></div>
+<script src="/static/result-rows.js"></script>
 <script>
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 // Only the advertised result fields are exported, never model responses or system prompts.
@@ -122,8 +123,6 @@ function wireExports(run,id){
   const el=document.getElementById('main');
   if(!r.ok){el.innerHTML='<div class="empty">Report not found. It may not have been shared.</div>';return}
   const run=await r.json(),s=run.summary,models=run.models;
-  const inputs=[...new Map(run.results.map(x=>[x.input,x])).values()];
-  const byKey={};run.results.forEach(x=>byKey[x.input+'|'+x.model]=x);
   const best=s.per_model.find(p=>p.model===s.recommended);
   let html=`<h1>${esc(run.suite_name||'Benchmark report')}</h1>
     <div class="sub">run ${id} &middot; ${run.results.length} cells &middot; judged behavior via OpenRouter</div>
@@ -138,10 +137,12 @@ function wireExports(run,id){
     </div>
     <div style="overflow-x:auto"><table><tr><th style="min-width:200px">Test case</th>`+
     models.map(m=>`<th>${m==='auto'?'&#10024; auto':m.split('/').pop()}</th>`).join('')+'</tr>';
-  for(const row of inputs){
-    html+=`<tr><td><span class="catlabel">${row.category}</span><br>${esc(row.input.slice(0,90))}${row.input.length>90?'...':''}</td>`;
+  for(const {test:row,cells,order} of resultRows(run.results)){
+    html+=`<tr><td><span class="catlabel">#${order+1} ${esc(row.category)}</span><br>${esc(row.input.slice(0,90))}${row.input.length>90?'...':''}</td>`;
     for(const m of models){
-      const x=byKey[row.input+'|'+m];
+      const idx=cells.get(m);
+      if(idx===undefined){html+='<td>Not recorded</td>';continue}
+      const x=run.results[idx];
       const cls=x.status==='error'?'err':(x.pass?'pass':'fail');
       const label=x.status==='error'?'&#9888; error':(x.pass?'&#10003; pass':'&#10007; fail');
       html+=`<td><div class="cell ${cls}"><b>${label}</b><small>${x.latency_ms}ms &middot; $${x.cost_usd.toFixed(5)}</small></div></td>`}

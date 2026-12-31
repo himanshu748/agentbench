@@ -38,7 +38,7 @@ packages = ["backend", "backend.frontend", "backend.suites", "cli"]
 "backend.suites" = "suites"
 
 [tool.setuptools.package-data]
-"backend.frontend" = ["*.html", "*.svg"]
+"backend.frontend" = ["*.html", "*.svg", "*.js"]
 "backend.suites" = ["*.yaml"]
 
 [tool.pytest.ini_options]

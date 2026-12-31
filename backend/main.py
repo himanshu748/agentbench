@@ -204,7 +204,7 @@ async def stream_run(suite_id: str, models: str, request: Request):
             if await request.is_disconnected():
                 return
             tasks = [asyncio.create_task(bounded(t, m))
-                     for t in suite["tests"] for m in model_list]
+                     for t, m in runner.iter_cells(suite, model_list)]
             results = []
             for _ in range(total):
                 res = await until_disconnect(queue.get())
@@ -223,6 +223,8 @@ async def stream_run(suite_id: str, models: str, request: Request):
                 return
             if await request.is_disconnected():
                 return
+            # Stream cells immediately, but save them in the same order as a sync run.
+            results.sort(key=lambda r: (r["test_index"], model_list.index(r["model"])))
             done = {"run_id": uuid.uuid4().hex[:12], "status": "done",
                     "suite_name": suite.get("name"), "models": model_list,
                     "results": results, "summary": summary, **suggestion,
