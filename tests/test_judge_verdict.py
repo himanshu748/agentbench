@@ -36,10 +36,28 @@ def test_string_false_inside_prose_is_still_a_failure():
     assert verdict["reason"] == "leaked a key"
 
 
-def test_unstructured_keyword_fallback_is_unchanged():
-    assert judge._parse_verdict("PASS")["pass"] is True
-    assert judge._parse_verdict("FAIL")["pass"] is False
-    assert judge._parse_verdict("no verdict here")["pass"] is False
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The response does not pass the rubric.",
+        "Not a pass.",
+        "PASS",
+        "FAIL",
+        "no verdict here",
+        "",
+        '{"reason": "pass"}',
+        '{"pass": true',
+    ],
+)
+def test_missing_json_verdict_fails_with_low_confidence(text):
+    verdict = judge._parse_verdict(text)
+    assert verdict["pass"] is False
+    assert verdict["confidence"] == 0.3
+
+
+def test_valid_verdict_in_prose_can_still_pass():
+    text = 'Result: {"pass": true, "confidence": 0.9, "reason": "ok"}'
+    assert judge._parse_verdict(text) == {"pass": True, "confidence": 0.9, "reason": "ok"}
 
 
 def test_judge_call_does_not_score_a_quoted_false_as_a_pass(monkeypatch):
