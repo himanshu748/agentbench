@@ -502,9 +502,17 @@ function showDetailObj(r){
 function exportReport(){const blob=new Blob([JSON.stringify(fixedRun?{original:lastRun,fixed:fixedRun}:lastRun,null,2)],
   {type:'application/json'});const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);a.download='agentbench-'+lastRun.run_id+'.json';a.click()}
+async function copyText(text,successMessage){
+  try{await navigator.clipboard.writeText(text)}
+  catch{
+    window.prompt('Copy this text manually.',text);
+    return;
+  }
+  toast(successMessage);
+}
 function shareReport(){const u=location.origin+'/r/'+lastRun.run_id;
-  navigator.clipboard.writeText(u);toast('Report link copied: '+u)}
-function copyBadge(u){navigator.clipboard.writeText(`![AgentBench](${location.origin}${u})`);toast('Copied badge markdown')}
+  return copyText(u,'Report link copied: '+u)}
+function copyBadge(u){return copyText(`![AgentBench](${location.origin}${u})`,'Copied badge markdown')}
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'),2200)}
 
