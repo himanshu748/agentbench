@@ -79,3 +79,20 @@ for (const scenario of ['normal', 'denied', 'invalid JSON', 'object', 'bad rows'
   if (scenario==='quota') assert.match(elements.hist.innerHTML, /Older run/);
   assert.equal(stored.get('other'), 'unchanged');
 }
+
+// Percentage-point deltas: direction and size both come from pass rates,
+// so different totals cannot contradict each other (9/10 vs 12/20 = +30pp).
+{
+  const {elements, page} = await consolePage(()=>({getItem:()=>null, setItem(){}}));
+  const render = rows => {
+    vm.runInContext(`historyRows=${JSON.stringify(rows)}; renderHist()`, page);
+    return elements.hist.innerHTML;
+  };
+  const row = (passed, total, suite='Short answer') => ({suite, passed, total});
+  assert.match(render([row(9,10), row(12,20)]), /▲ \+30pp|&#9650; \+30pp/);
+  assert.match(render([row(12,20), row(9,10)]), /▼ -30pp|&#9660; -30pp/);
+  assert.match(render([row(5,10), row(10,20)]), /= 0pp/);
+  assert.doesNotMatch(render([row(0,0), row(1,2)]), /NaN|Infinity|pp/);
+  assert.doesNotMatch(render([row(1,2), row(0,0)]), /NaN|Infinity|pp/);
+  assert.doesNotMatch(render([row(9,10), row(1,10,'Other suite')]), /pp/);
+}

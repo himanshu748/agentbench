@@ -546,13 +546,14 @@ function renderHist(){
   if(!h.length)return;
   $('histpanel').style.display='block';
   $('hist').innerHTML=h.slice(0,10).map((x,i)=>{
-    const prev=h[i+1],rate=x.passed/x.total;
+    const prev=h[i+1],rate=x.total>0?x.passed/x.total:0;
     let d='';
-    if(prev&&prev.suite.replace(' (fixed)','')===x.suite.replace(' (fixed)','')){
-      const pr=prev.passed/prev.total;
-      d=rate>pr?`<span class="delta up">&#9650; +${x.passed-prev.passed}</span>`
-        :rate<pr?`<span class="delta down">&#9660; ${x.passed-prev.passed}</span>`
-        :'<span class="delta">=</span>'}
+    if(prev&&prev.total>0&&x.total>0&&prev.suite.replace(' (fixed)','')===x.suite.replace(' (fixed)','')){
+      const pr=prev.passed/prev.total,pp=(rate-pr)*100;
+      const label=(pp>0?'+':'')+pp.toFixed(1).replace(/\.0$/,'')+'pp';
+      d=rate>pr?`<span class="delta up">&#9650; ${label}</span>`
+        :rate<pr?`<span class="delta down">&#9660; ${label}</span>`
+        :'<span class="delta">= 0pp</span>'}
     return `<div class="hist-item"><div class="hist-bar" style="width:${rate*64}px;opacity:${Math.max(rate,.25)}"></div>
       ${x.passed}/${x.total} &middot; ${esc(x.suite.slice(0,22))} ${d}</div>`}).join('')}
 
