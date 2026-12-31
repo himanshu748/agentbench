@@ -167,3 +167,41 @@ def test_badge(client):
 def test_pages(client):
     for path in ("/", "/app", "/r/abc123", "/static/logo.svg"):
         assert client.get(path).status_code == 200
+
+
+def test_repeated_prompts_keep_suite_positions(client, monkeypatch):
+    tests = [{"input": "Same question", "category": category}
+             for category in ["conciseness", "grounding", "grounding"]]
+    suite = {"name": "Repeated", "system_prompt": "Be concise", "tests": tests}
+    monkeypatch.setitem(main.SUITES, "repeated", suite)
+    models = ["auto", "openai/gpt-4o-mini"]
+    ready = asyncio.Event()
+
+    async def chat(model, messages, *, label):
+        # Complete a later test first, without depending on wall-clock delays.
+        if label == "test:conciseness":
+            await asyncio.wait_for(ready.wait(), timeout=2)
+        else:
+            ready.set()
+        return {"content": label, "latency_ms": 5, "cost_usd": 0,
+                "error": "fixture" if label == "test:conciseness" and model == "auto" else None}
+
+    monkeypatch.setattr(main.llm_client, "chat", chat)
+    monkeypatch.setattr(main.judge, "judge", AsyncMock(return_value={
+        "pass": True, "confidence": 1, "reason": "ok",
+    }))
+    response = client.get("/api/runs/stream", params={"suite_id": "repeated", "models": ",".join(models)})
+    events = [json.loads(block.split("data: ")[1]) for block in response.text.strip().split("\n\n")]
+    cells, done = events[1:-1], events[-1]
+    assert cells[0]["test_index"] != 0
+    expected = [(i, model) for i in range(len(tests)) for model in models]
+    assert sorted(cells, key=lambda c: (c["test_index"], models.index(c["model"]))) == done["results"]
+    main.runner.RUNS.pop(done["run_id"])
+    assert client.get("/api/shared/" + done["run_id"]).json() == done
+
+    sync = client.post("/api/runs", json={"suite_id": "repeated", "models": models}).json()
+    for run in (done, sync):
+        assert [(r["test_index"], r["model"]) for r in run["results"]] == expected
+        assert run["results"][0]["status"] == "error"
+        assert [s["passed"] for s in run["summary"]["per_model"]] == [2, 3]
+    assert all("test_index" not in test for test in tests)

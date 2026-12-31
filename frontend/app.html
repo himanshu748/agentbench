@@ -262,6 +262,7 @@ dialog pre{white-space:pre-wrap;font:12px var(--mono);background:var(--raised);p
   <button class="btn2" onclick="dlg.close()" style="margin-top:16px">Close</button></dialog>
 <div id="toast">Copied badge markdown</div>
 
+<script src="/static/result-rows.js"></script>
 <script>
 let suites=[],selSuite=null,selModels=new Set(),lastRun=null,fixedRun=null,timerIv=null;
 const $=id=>document.getElementById(id);
@@ -397,9 +398,9 @@ async function startRun(){
     stopProgress(t);$('runbtn').disabled=false};
 }
 
-let liveResults=[];
+let liveResults=[],liveRows=[];
 function renderLiveGrid(suite,models){
-  liveResults=[];
+  liveResults=[];liveRows=[];
   let html=`<h2><span class="num">3</span>Report &middot; ${esc(suite?suite.name:'')}
     <span style="margin-left:auto;font:11px var(--mono);color:var(--brand)" id="livestatus">running...</span></h2>`;
   html+='<div style="overflow-x:auto"><table><tr><th style="min-width:210px">Test case</th>'+
@@ -410,21 +411,20 @@ function renderLiveGrid(suite,models){
 }
 function fillLiveCell(r,models){
   liveResults.push(r);
-  let row=document.querySelector(`tr[data-in="${cssq(r.input)}"]`);
-  if(!row){
-    row=document.createElement('tr');row.setAttribute('data-in',cssq(r.input));
-    row.innerHTML=`<td><span class="catlabel">${r.category}</span><br>${esc(r.input.slice(0,85))}${r.input.length>85?'...':''}</td>`+
-      models.map(m=>`<td data-m="${m}"><div class="cell" style="opacity:.25;border:1px dashed var(--border2)">
-        <b style="color:var(--dim)">&#8943;</b></div></td>`).join('');
-    $('livebody').appendChild(row)}
+  const idx=liveResults.length-1;
+  const row=addResult(liveRows,r,idx);
+  if(!row.element){
+    const body=$('livebody');
+    row.element=body.insertRow(liveRows.indexOf(row));
+    row.element.innerHTML=`<td><span class="catlabel">#${row.order+1} ${esc(r.category)}</span><br>${esc(r.input.slice(0,85))}${r.input.length>85?'...':''}</td>`+
+      models.map(()=>`<td><div class="cell" style="opacity:.25;border:1px dashed var(--border2)">
+        <b style="color:var(--dim)">&#8943;</b></div></td>`).join('')}
   const cls=r.status==='error'?'err':(r.pass?'pass':'fail');
   const label=r.status==='error'?'&#9888; error':(r.pass?'&#10003; pass':'&#10007; fail');
-  const idx=liveResults.length-1;
-  row.querySelector(`td[data-m="${r.model}"]`).innerHTML=
+  row.element.cells[models.indexOf(r.model)+1].innerHTML=
     `<div class="cell ${cls}" title="View the agent's reply" onclick="showDetailObj(liveResults[${idx}])">
       <b>${label}</b><small>${r.latency_ms}ms &middot; $${r.cost_usd.toFixed(5)}</small></div>`;
 }
-function cssq(s){return btoa(unescape(encodeURIComponent(s))).slice(0,24).replace(/[+/=]/g,'_')}
 
 async function fixRerun(){
   const b=$('fixbtn');b.textContent='Re-running with fixed prompt...';b.disabled=true;
@@ -435,10 +435,10 @@ async function fixRerun(){
 
 function totalPass(run){return run.results.filter(r=>r.pass).length}
 
+let displayedResults=[];
 function render(run){
+  displayedResults=run.results;
   const models=run.models;
-  const inputs=[...new Map(run.results.map(r=>[r.input,r])).values()];
-  const byKey={};run.results.forEach((r,i)=>byKey[r.input+'|'+r.model]={...r,idx:i});
   const s=run.summary;
   let html=`<h2><span class="num">3</span>Report &middot; ${esc(run.suite_name||'')}</h2>`;
   html+=`<div class="reco"><span class="cup">&#127942;</span><div>
@@ -446,13 +446,15 @@ function render(run){
   html+='<div style="overflow-x:auto"><table><tr><th style="min-width:210px">Test case</th>'+
     models.map(m=>`<th>${m==='auto'?'&#10024; auto':m.split('/').pop()}</th>`).join('')+'</tr>';
   let ci=0;
-  for(const row of inputs){
-    html+=`<tr><td><span class="catlabel">${row.category}</span><br>${esc(row.input.slice(0,85))}${row.input.length>85?'...':''}</td>`;
+  for(const {test:row,cells,order} of resultRows(run.results)){
+    html+=`<tr><td><span class="catlabel">#${order+1} ${esc(row.category)}</span><br>${esc(row.input.slice(0,85))}${row.input.length>85?'...':''}</td>`;
     for(const m of models){
-      const r=byKey[row.input+'|'+m];
+      const idx=cells.get(m);
+      if(idx===undefined){html+='<td>Not recorded</td>';continue}
+      const r=run.results[idx];
       const cls=r.status==='error'?'err':(r.pass?'pass':'fail');
       const label=r.status==='error'?'&#9888; error':(r.pass?'&#10003; pass':'&#10007; fail');
-      html+=`<td><div class="cell ${cls}" style="animation-delay:${ci*45}ms" title="View the agent's reply" onclick="showDetail(${r.idx})">
+      html+=`<td><div class="cell ${cls}" style="animation-delay:${ci*45}ms" title="View the agent's reply" onclick="showDetail(${idx})">
         <b>${label}</b><small>${r.latency_ms}ms &middot; $${r.cost_usd.toFixed(5)}</small></div></td>`;ci++}
     html+='</tr>'}
   html+='</table></div>';
@@ -489,7 +491,7 @@ function render(run){
 }
 function viewFixed(){const tmp=lastRun;lastRun=fixedRun;const f=fixedRun;fixedRun=null;render(f);lastRun=tmp}
 
-function showDetail(i){showDetailObj(lastRun.results[i])}
+function showDetail(i){showDetailObj(displayedResults[i])}
 function showDetailObj(r){
   $('dlgbody').innerHTML=`<b style="font-family:var(--mono)">${r.model}</b> &middot; <span class="catlabel">${r.category}</span>
     <label style="display:block;font:600 10px var(--mono);letter-spacing:.1em;color:var(--dim);margin-top:14px">USER INPUT</label>

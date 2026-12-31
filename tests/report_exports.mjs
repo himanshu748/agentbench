@@ -56,8 +56,11 @@ const context = {
   setTimeout(fn) { fn(); }
 };
 const html = readFileSync('frontend/report.html', 'utf8');
-const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const source = readFileSync('frontend/result-rows.js', 'utf8') + '\n' + html.match(/<script>([\s\S]*?)<\/script>/)[1];
 await vm.runInNewContext(source, context);
+// Legacy reports have no test index. Keep repeated occurrences and missing cells.
+assert.equal(elements.main.innerHTML.match(/class="catlabel"/g).length, 2);
+assert.match(elements.main.innerHTML, /cell pass.*cell err.*cell fail.*Not recorded/s);
 assert.match(elements.main.innerHTML, /Download CSV/);
 assert.match(elements.main.innerHTML, /Copy Markdown/);
 elements['download-csv'].click();
@@ -107,3 +110,17 @@ assert.equal(csvValue('normal text'), '"normal text"');
 const textValue=value=>vm.runInContext('markdownText('+JSON.stringify(value)+')',context);
 assert.equal(textValue('model|row\r\nnext<>&\\foo*'), 'model\\|row next&lt;&gt;&amp;\\\\foo\\*');
 assert.equal(textValue('line\u2028separator'), 'line separator');
+
+// Suite positions survive out-of-order delivery, even with identical text.
+const indexed = {...run, results:run.results.map((r,i)=>({...r,
+  test_index:i===2 ? 0 : 1, category:i===2 ? 'grounding' : 'custom'
+}))};
+const original = JSON.stringify(indexed);
+await vm.runInNewContext(source, {
+  ...context, fetch:async()=>({ok:true, json:async()=>indexed})
+});
+assert.match(elements.main.innerHTML, /#1 grounding.*cell fail.*Not recorded.*#2 custom.*cell pass.*cell err/s);
+assert.equal(JSON.stringify(indexed), original);
+elements['download-csv'].click();
+assert.equal((await blob.text()).split('\r\n').length, 5);
+assert.ok((await blob.text()).includes('Second occurrence'));

@@ -14,6 +14,13 @@ def _mock_tag(test: dict) -> str:
     return f"{test['input']}\n[category:{test['category']}]" if llm_client.MOCK else test["input"]
 
 
+def iter_cells(suite: dict, models: list):
+    # Position identifies a test even when its prompt and category both repeat.
+    for index, test in enumerate(suite["tests"]):
+        for model in models:
+            yield {**test, "test_index": index}, model
+
+
 async def _run_one(sem: asyncio.Semaphore, system_prompt: str, test: dict, model: str) -> dict:
     async with sem:
         resp = await llm_client.chat(model, [
@@ -21,6 +28,7 @@ async def _run_one(sem: asyncio.Semaphore, system_prompt: str, test: dict, model
             {"role": "user", "content": _mock_tag(test)},
         ], label=f"test:{test['category']}")
     base = {
+        "test_index": test["test_index"],
         "input": test["input"], "category": test["category"], "model": model,
         "latency_ms": resp["latency_ms"], "cost_usd": resp["cost_usd"],
         "response": resp["content"],
@@ -72,7 +80,7 @@ async def execute_run(run_id: str, suite: dict, models: list):
     try:
         sem = asyncio.Semaphore(CONCURRENCY)
         tasks = [_run_one(sem, suite["system_prompt"], t, m)
-                 for t in suite["tests"] for m in models]
+                 for t, m in iter_cells(suite, models)]
         results = await asyncio.gather(*tasks)
         run["results"] = list(results)
         run["summary"] = _recommend(run["results"], models)

@@ -5,7 +5,7 @@ import {setImmediate as nextTurn} from 'node:timers/promises';
 import vm from 'node:vm';
 
 const html = readFileSync('frontend/app.html', 'utf8');
-const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const source = readFileSync('frontend/result-rows.js', 'utf8') + '\n' + html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const origin = 'https://console.example';
 const run = {
   run_id:'original-128', suite_name:'A & B', models:['auto'], results:[],
