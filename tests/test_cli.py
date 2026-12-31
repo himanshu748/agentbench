@@ -3,6 +3,7 @@ import os
 import pathlib
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -26,6 +27,33 @@ def test_cli_reports_unreachable_server():
                         "--models", "auto"], cwd=ROOT, env=env, capture_output=True, text=True,
                        timeout=60)
     assert p.returncode != 0 and "cannot reach AgentBench" in p.stderr
+
+
+@pytest.mark.parametrize("options", [[], ["--local"]], ids=["http", "local"])
+@pytest.mark.parametrize("directory", [True, False], ids=["directory", "permission-denied"])
+def test_cli_rejects_unreadable_suite_before_api_init(tmp_path, monkeypatch, capsys, options, directory):
+    suite = tmp_path / "suite.yaml"
+    if directory:
+        suite.mkdir()
+    else:
+        suite.touch()
+        monkeypatch.setattr(pathlib.Path, "read_text", Mock(side_effect=PermissionError("permission denied")))
+
+    def unexpected_api(*args):
+        pytest.fail("unreadable suites should be rejected before initializing the API")
+
+    monkeypatch.setattr(agentbench, "LocalApi", unexpected_api)
+    monkeypatch.setattr(agentbench, "HttpApi", unexpected_api)
+    args = ["agentbench", "run", str(suite), "--models", "auto", "--no-color"]
+    monkeypatch.setattr(sys, "argv", args + options)
+    with pytest.raises(SystemExit) as exc:
+        agentbench.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.startswith(f"error: cannot read suite '{suite}': ")
+    if not directory:
+        assert "permission denied" in output.err
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
