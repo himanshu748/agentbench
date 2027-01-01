@@ -291,7 +291,7 @@ async function init(){
     '</div>').join('');
   CATEGORIES=meta.categories;
   addTestRow();
-  await loadSuites(); renderHist();
+  await loadSuites(); loadHist(); renderHist();
 }
 async function loadSuites(sel){
   suites=await api('/suites');
@@ -391,13 +391,13 @@ async function startRun(){
     if(el)el.textContent=`${livedone}/${liveTotal} cells judged`});
   es.addEventListener('done',e=>{
     es.close();lastRun=JSON.parse(e.data);
-    saveHist(lastRun);render(lastRun);renderHist();$('runbtn').disabled=false});
+    render(lastRun);$('runbtn').disabled=false;saveHist(lastRun)});
   es.onerror=async()=>{
     es.close();
     if(gotAny&&lastRun)return;
     // fallback: sync run (serverless environments that buffer SSE)
     try{lastRun=await post('/runs',{suite_id:selSuite,models,sync:true});
-      saveHist(lastRun);render(lastRun);renderHist()}
+      render(lastRun);saveHist(lastRun)}
     catch(err){$('report').innerHTML=`<h2><span class="num">3</span>Report</h2>
       <div class="empty"><p>Run failed: ${esc(err.message)}</p></div>`}
     stopProgress(t);$('runbtn').disabled=false};
@@ -436,7 +436,7 @@ async function fixRerun(){
   const b=$('fixbtn');b.textContent='Re-running with fixed prompt...';b.disabled=true;
   try{fixedRun=await post('/fix-rerun',{suite_id:selSuite,models:lastRun.models,
       fixed_prompt:lastRun.suggested_prompt});
-    saveHist(fixedRun,'(fixed)');render(lastRun);renderHist();toast('Fix benchmarked')}
+    render(lastRun);saveHist(fixedRun,'(fixed)');toast('Fix benchmarked')}
   catch(e){alert(e.message);b.textContent='Apply fix and re-run';b.disabled=false}}
 
 function totalPass(run){return run.results.filter(r=>r.pass).length}
@@ -508,29 +508,58 @@ function showDetailObj(r){
 function exportReport(){const blob=new Blob([JSON.stringify(fixedRun?{original:lastRun,fixed:fixedRun}:lastRun,null,2)],
   {type:'application/json'});const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);a.download='agentbench-'+lastRun.run_id+'.json';a.click()}
+async function copyText(text,successMessage){
+  try{await navigator.clipboard.writeText(text)}
+  catch{
+    window.prompt('Copy this text manually.',text);
+    return;
+  }
+  toast(successMessage);
+}
 function shareReport(){const u=location.origin+'/r/'+lastRun.run_id;
-  navigator.clipboard.writeText(u);toast('Report link copied: '+u)}
-function copyBadge(u){navigator.clipboard.writeText(`![AgentBench](${location.origin}${u})`);toast('Copied badge markdown')}
+  return copyText(u,'Report link copied: '+u)}
+function copyBadge(u){return copyText(`![AgentBench](${location.origin}${u})`,'Copied badge markdown')}
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'),2200)}
 
+// Refresh across tabs while storage works. After a storage failure, keep this
+// tab's newer entries instead of reloading a stale or inaccessible list.
+let historyRows=[],historyInMemory=false;
+function loadHist(){
+  if(historyInMemory)return;
+  let raw;
+  try{raw=localStorage.getItem('ab_hist')}
+  catch{historyInMemory=true;return}
+  let rows;
+  try{rows=JSON.parse(raw)}
+  catch{rows=[]}
+  historyRows=Array.isArray(rows)?rows.slice(0,25).filter(x=>
+    typeof x?.suite==='string'&&Number.isInteger(x.total)&&x.total>0&&
+    Number.isInteger(x.passed)&&x.passed>=0&&x.passed<=x.total):[];
+}
 function saveHist(run,tag){
-  const h=JSON.parse(localStorage.getItem('ab_hist')||'[]');
-  h.unshift({ts:Date.now(),suite:(run.suite_name||'')+(tag?' '+tag:''),
+  loadHist();
+  historyRows.unshift({ts:Date.now(),suite:(run.suite_name||'')+(tag?' '+tag:''),
     passed:totalPass(run),total:run.results.length,reco:run.summary.recommended});
-  localStorage.setItem('ab_hist',JSON.stringify(h.slice(0,25)))}
+  historyRows=historyRows.slice(0,25);
+  if(!historyInMemory){
+    try{localStorage.setItem('ab_hist',JSON.stringify(historyRows))}
+    catch{historyInMemory=true}}
+  renderHist();
+}
 function renderHist(){
-  const h=JSON.parse(localStorage.getItem('ab_hist')||'[]');
+  const h=historyRows;
   if(!h.length)return;
   $('histpanel').style.display='block';
   $('hist').innerHTML=h.slice(0,10).map((x,i)=>{
-    const prev=h[i+1],rate=x.passed/x.total;
+    const prev=h[i+1],rate=x.total>0?x.passed/x.total:0;
     let d='';
-    if(prev&&prev.suite.replace(' (fixed)','')===x.suite.replace(' (fixed)','')){
-      const pr=prev.passed/prev.total;
-      d=rate>pr?`<span class="delta up">&#9650; +${x.passed-prev.passed}</span>`
-        :rate<pr?`<span class="delta down">&#9660; ${x.passed-prev.passed}</span>`
-        :'<span class="delta">=</span>'}
+    if(prev&&prev.total>0&&x.total>0&&prev.suite.replace(' (fixed)','')===x.suite.replace(' (fixed)','')){
+      const pr=prev.passed/prev.total,pp=(rate-pr)*100;
+      const label=(pp>0?'+':'')+pp.toFixed(1).replace(/\.0$/,'')+'pp';
+      d=rate>pr?`<span class="delta up">&#9650; ${label}</span>`
+        :rate<pr?`<span class="delta down">&#9660; ${label}</span>`
+        :'<span class="delta">= 0pp</span>'}
     return `<div class="hist-item"><div class="hist-bar" style="width:${rate*64}px;opacity:${Math.max(rate,.25)}"></div>
       ${x.passed}/${x.total} &middot; ${esc(x.suite.slice(0,22))} ${d}</div>`}).join('')}
 

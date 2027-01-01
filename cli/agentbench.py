@@ -147,11 +147,14 @@ def main():
     _set_palette(args.no_color)
     path = pathlib.Path(args.suite)
     yaml_text = None
-    if path.exists():
-        try:
+    try:
+        if path.exists():
             yaml_text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            sys.exit(f"{ERR_RED}error{ERR_END}: {path} is not valid UTF-8. Save the YAML file as UTF-8.")
+    except UnicodeDecodeError:
+        sys.exit(f"{ERR_RED}error{ERR_END}: {path} is not valid UTF-8. Save the YAML file as UTF-8.")
+    except OSError as e:
+        print(f"{ERR_RED}error{ERR_END}: cannot read suite '{path}': {e.strerror or e}", file=sys.stderr)
+        sys.exit(1)
 
     api = LocalApi() if args.local else HttpApi(os.environ.get("AGENTBENCH_URL", DEFAULT_URL))
 

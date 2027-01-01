@@ -55,7 +55,7 @@ modal deploy deploy/modal/app.py            # serverless console + API, scales t
 - **Real cost**: each cell uses the cost OpenRouter reports for that call, with the live `/models` pricing as a fallback.
 - **Fix and re-run**: failing runs get an AI-drafted prompt fix. One click re-runs the benchmark with it and shows before and after.
 - **Red team generator**: paste a system prompt and get an adversarial suite written and ready to run in seconds.
-- **Shareable reports** at `/r/<run_id>`, persisted to a local SQLite file.
+- **Shareable reports** at `/r/<run_id>`, persisted to a local SQLite file. Download the individual results as CSV, or copy a Markdown summary table. Review test inputs and judge reasons before sharing the CSV; formula-like text and text beginning with control whitespace receive a leading apostrophe for spreadsheet compatibility.
 - **Regression history** per suite with pass-rate deltas.
 - **Quality gate badge**: CI-style SVG per run with copyable README markdown.
 - **7 pre-built suites** with 8 tests each: customer support, coding assistant, content moderator, healthcare triage, sales email, HR policy, and a brand voice suite with custom rubrics.

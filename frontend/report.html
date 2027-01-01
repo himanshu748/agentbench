@@ -45,6 +45,13 @@ th{color:var(--dim);font:600 10px var(--mono);text-transform:uppercase;letter-sp
 .cell small{display:block;color:var(--muted);font:10.5px var(--mono);margin-top:3px}
 .catlabel{font:600 10.5px var(--mono);color:var(--link)}
 .empty{color:var(--muted);padding:80px 0;text-align:center}
+.exports{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.exports button{border:1px solid var(--border);background:var(--raised);color:var(--text);
+  font:600 13px var(--body);padding:10px 14px;border-radius:9px;cursor:pointer}
+.exports button:focus-visible,.exports textarea:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.exports small{color:var(--muted);font-size:12px;flex-basis:100%}
+.exports textarea{width:100%;min-height:120px;padding:8px;background:var(--surface);
+  color:var(--text);border:1px solid var(--border);font:12px var(--mono)}
 .badgezone{margin-top:20px}
 .badgezone img{height:26px}
 </style>
@@ -58,6 +65,57 @@ th{color:var(--dim);font:600 10px var(--mono);text-transform:uppercase;letter-sp
 <div class="wrap" id="main"><div class="empty">Loading report...</div></div>
 <script>
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+// Only the advertised result fields are exported, never model responses or system prompts.
+const csvFields=['model','category','input','status','pass','reason','latency_ms','cost_usd'];
+const csvCell=value=>{
+  let text=String(value??'');
+  // Preserve text display when opened in common spreadsheet applications.
+  if(typeof value==='string'&&/^\s*(?:[=+\-@]|[\t\r\n\v\f])/.test(text))text="'"+text;
+  return '"'+text.replace(/"/g,'""')+'"';
+};
+const reportCSV=results=>[csvFields,...results.map(result=>csvFields.map(key=>result[key]))]
+  .map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
+const markdownText=value=>String(value??'').replace(/[\r\n\u2028\u2029]+/g,' ')
+  .replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))
+  .replace(/[\\|`*_\[\]]/g,c=>'\\'+c);
+const reportMarkdown=summary=>[
+  '| Model | Passed | Pass rate | Avg latency (ms) | Cost (USD) |',
+  '| --- | ---: | ---: | ---: | ---: |',
+  ...summary.per_model.map(row=>{
+    const rate=row.total?Math.round(100*row.passed/row.total)+'%':'n/a';
+    return `| ${markdownText(row.model)} | ${markdownText(row.passed+'/'+row.total)} | ${rate} | ${markdownText(row.avg_latency_ms)} | ${markdownText(row.total_cost_usd)} |`;
+  })
+].join('\n');
+function wireExports(run,id){
+  const status=document.getElementById('export-status');
+  const manual=document.getElementById('export-markdown');
+  document.getElementById('download-csv').addEventListener('click',()=>{
+    const url=URL.createObjectURL(new Blob([reportCSV(run.results)],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a');
+    link.href=url;
+    link.download='agentbench-'+id.replace(/[^a-z0-9_-]/gi,'_')+'.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status.textContent='CSV download started.';
+  });
+  document.getElementById('copy-markdown').addEventListener('click',async()=>{
+    const text=reportMarkdown(run.summary);
+    manual.hidden=true;
+    try{
+      await navigator.clipboard.writeText(text);
+      status.textContent='Markdown copied.';
+    }catch{
+      manual.value=text;
+      manual.hidden=false;
+      manual.focus();
+      manual.select();
+      status.textContent='Copy the selected Markdown manually.';
+    }
+  });
+}
+
 (async()=>{
   const id=location.pathname.split('/').pop();
   const r=await fetch('/api/shared/'+id);
@@ -71,6 +129,13 @@ const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]
     <div class="sub">run ${id} &middot; ${run.results.length} cells &middot; judged behavior via OpenRouter</div>
     <div class="reco"><span style="font-size:24px">&#127942;</span><div>
       Ship <b>${s.recommended}</b><br><span class="why">${esc(s.reason)}</span></div></div>
+    <div class="exports" aria-label="Report exports">
+      <button type="button" id="download-csv">Download CSV</button>
+      <button type="button" id="copy-markdown">Copy Markdown</button>
+      <span role="status" id="export-status"></span>
+      <small>CSV contains full test inputs and judge reasons. Review it before sharing.</small>
+      <textarea id="export-markdown" aria-label="Markdown summary" readonly hidden></textarea>
+    </div>
     <div style="overflow-x:auto"><table><tr><th style="min-width:200px">Test case</th>`+
     models.map(m=>`<th>${m==='auto'?'&#10024; auto':m.split('/').pop()}</th>`).join('')+'</tr>';
   for(const row of inputs){
@@ -84,6 +149,7 @@ const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]
   html+=`</table></div>
     <div class="badgezone"><img src="/api/badge.svg?label=${encodeURIComponent(run.suite_name||'suite')}&passed=${best.passed}&total=${best.total}"></div>`;
   el.innerHTML=html;
+  wireExports(run,id);
   document.title='AgentBench &middot; '+(run.suite_name||'report');
 })();
 </script>
