@@ -116,5 +116,6 @@ def test_chat_surfaces_provider_errors(monkeypatch):
     monkeypatch.setattr(llm_client.httpx, "AsyncClient",
                         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr(llm_client, "MOCK", False)
+    monkeypatch.setattr(llm_client, "API_KEY", "sk-or-test")
     r = asyncio.run(llm_client.chat("openai/gpt-4o-mini", [{"role": "user", "content": "x"}]))
     assert r["content"] == "" and "Insufficient credits" in r["error"]

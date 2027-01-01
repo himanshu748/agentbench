@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Modal deployment** (`deploy/modal/`, see [docs/modal.md](docs/modal.md)): the web app and API as a
+  serverless service with reports on a Volume, a vLLM GPU server for open-weights models, and a
+  cron job for scheduled drift checks.
+- **Custom model endpoints**: `AGENTBENCH_ENDPOINTS` registers any OpenAI-compatible server
+  (vLLM, Ollama, ...). Models are used as `<name>:<model>`, cost $0 unless you set a price, and
+  `wait` retries `502/503/504` while a scale-to-zero server boots. A custom model can be the
+  judge, so no OpenRouter key is needed.
+- **API token auth**: `AGENTBENCH_API_TOKEN` protects `/api/*` (bearer header or cookie).
+  The CLI reads `AGENTBENCH_TOKEN`, and the console asks for the token once.
+- **Scheduled drift checks**: `python -m backend.scheduled` runs suites on models, compares pass
+  counts with the previous run, and alerts a webhook on regressions or a failed pass-rate gate.
+- `AGENTBENCH_REPORTS_DIR`: store each report as its own JSON file (safe on network volumes).
+
+### Changed
+- Calling an OpenRouter model without `OPENROUTER_API_KEY` now reports a clear error instead of
+  an authentication failure.
+- The console's model section no longer says "via OpenRouter", since models can come from custom endpoints.
+
 ## 2.0.0
 
 The hosted demo is retired. AgentBench is now a self-hosted, open source project.
